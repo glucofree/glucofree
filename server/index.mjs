@@ -3,10 +3,10 @@
 import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
+import { createMemorySessions, sessionsFromEnv } from './sessions.mjs';
 
 const prefix = '/api/cgm/';
 const authLifetime = 10 * 60_000;
-const sessionLifetime = 8 * 60 * 60_000;
 const token = () => randomBytes(32).toString('base64url');
 const providers = {
   sandbox: 'https://sandbox-api.dexcom.com',
@@ -69,10 +69,11 @@ function normalizeReadings(data, start, end) {
   return [...readings.values()].sort((a, b) => a.timestamp.localeCompare(b.timestamp));
 }
 
-export function createCgmServer(config, fetchProvider = fetch, servePreview) {
+export function createCgmServer(config, fetchProvider = fetch, servePreview,
+  sessions = createMemorySessions()) {
   const attempts = new Map();
   const nativeTickets = new Map();
-  const sessions = new Map();
+  const sessionLifetime = sessions.lifetime;
   const redirectUri = config.origin + prefix + 'dexcom/callback';
   const clearAuth = cookie('__Host-traccia_oauth', '', 0);
 
@@ -83,7 +84,10 @@ export function createCgmServer(config, fetchProvider = fetch, servePreview) {
     });
     if (!response.ok) {
       const error = new Error('Provider token exchange failed');
-      error.invalidGrant = response.status === 400 || response.status === 401;
+      if (params.grant_type === 'refresh_token' && response.status === 400) {
+        const failure = await response.json().catch(() => null);
+        error.invalidGrant = failure?.error === 'invalid_grant';
+      }
       throw error;
     }
     const data = await response.json();
@@ -105,14 +109,10 @@ export function createCgmServer(config, fetchProvider = fetch, servePreview) {
   }
 
   function expire(now) {
-    for (const [key, item] of nativeTickets) {
-      if (item.until > now) continue;
-      if (item.session) sessions.delete(item.session);
-      nativeTickets.delete(key);
-    }
-    for (const map of [attempts, sessions]) {
+    for (const map of [attempts, nativeTickets]) {
       for (const [key, item] of map) if (item.until <= now) map.delete(key);
     }
+    sessions.expire(now);
   }
 
   const expiry = setInterval(() => expire(Date.now()), 60_000);
@@ -178,14 +178,14 @@ export function createCgmServer(config, fetchProvider = fetch, servePreview) {
           if (attempt.proof && (attempt.until <= Date.now() || nativeTickets.get(attempt.proof) !== attempt)) {
             throw new Error('Mobile authorization expired');
           }
-          const session = token();
-          sessions.set(session, { ...credentials, until: Date.now() + sessionLifetime });
           if (attempt.proof) {
-            attempt.session = session;
+            attempt.credentials = credentials;
             return res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' })
               .end('Accesso completato. Torna a GlucoFree.');
           }
-          sessions.delete(cookieValue(req, '__Host-traccia'));
+          const session = token();
+          await sessions.delete(cookieValue(req, '__Host-traccia'));
+          await sessions.create(session, { ...credentials, until: Date.now() + sessionLifetime });
           res.setHeader('Set-Cookie', [clearAuth, cookie('__Host-traccia', session, sessionLifetime)]);
           return res.writeHead(303, { Location: config.appPath }).end();
         } catch {
@@ -204,29 +204,40 @@ export function createCgmServer(config, fetchProvider = fetch, servePreview) {
           nativeTickets.delete(proof);
           return fail(400, 'authorization_failed');
         }
-        if (!attempt.session) return res.writeHead(202).end();
+        if (!attempt.credentials || attempt.saving) return res.writeHead(202).end();
+        if (sessions.size >= 5000) return fail(503, 'busy');
+        attempt.saving = true;
+        const session = token();
+        try {
+          await sessions.create(session, { ...attempt.credentials, until: Date.now() + sessionLifetime });
+        } finally {
+          attempt.saving = false;
+        }
         nativeTickets.delete(proof);
-        return json(200, { session: attempt.session, mode: config.mode });
+        return json(200, { session, mode: config.mode });
       }
 
       const sessionKey = bearer(req) || cookieValue(req, '__Host-traccia');
-      const session = sessions.get(sessionKey);
       if (method === 'GET' && route === prefix + 'status') {
-        return json(200, { connected: !!session, mode: config.mode });
+        res.setHeader('X-GlucoFree-Session-Store', sessions.renewWithin ? 'persistent' : 'memory');
+        return json(200, { connected: !!(await sessions.get(sessionKey)), mode: config.mode });
       }
       if (method === 'POST' && route === prefix + 'logout') {
-        sessions.delete(sessionKey);
+        await sessions.delete(sessionKey);
         res.setHeader('Set-Cookie', cookie('__Host-traccia', '', 0));
         return res.writeHead(204).end();
       }
       if (method === 'GET' && route === prefix + 'readings') {
-        if (!session) return fail(401, 'not_connected');
-        if (session.reading) return fail(429, 'request_in_progress');
-        session.reading = true;
+        if (!await sessions.get(sessionKey)) return fail(401, 'not_connected');
+        const release = await sessions.lock(sessionKey);
+        if (!release) return fail(429, 'request_in_progress');
         try {
+          const session = await sessions.get(sessionKey);
+          if (!session) return fail(401, 'not_connected');
           if (session.accessUntil <= now + 30_000) {
             Object.assign(session, await exchange({ grant_type: 'refresh_token',
               refresh_token: session.refresh }));
+            if (!await sessions.update(sessionKey, session)) return fail(401, 'not_connected');
           }
           const end = Math.floor(now / 1000) * 1000;
           const start = end - 96 * 60 * 60_000;
@@ -238,19 +249,23 @@ export function createCgmServer(config, fetchProvider = fetch, servePreview) {
           });
           const response = await fetchProvider(egvs, { redirect: 'error',
             headers: { Authorization: 'Bearer ' + session.access }, signal: AbortSignal.timeout(12_000) });
-          if (response.status === 401) session.accessUntil = 0;
+          if (response.status === 401) await sessions.update(sessionKey, { ...session, accessUntil: 0 });
           if (!response.ok) return fail(response.status === 429 ? 429 : 502, 'provider_unavailable');
           const readings = normalizeReadings(await response.json(), start, end);
-          if (sessions.get(sessionKey) !== session) return fail(401, 'not_connected');
+          if (sessions.renewWithin && session.until - now < sessions.renewWithin) {
+            if (!await sessions.update(sessionKey, { ...session, until: now + sessionLifetime })) {
+              return fail(401, 'not_connected');
+            }
+          } else if (!await sessions.get(sessionKey)) return fail(401, 'not_connected');
           return json(200, { mode: config.mode, readings });
         } catch (error) {
           if (error.invalidGrant) {
-            sessions.delete(sessionKey);
+            await sessions.delete(sessionKey);
             return fail(401, 'authorization_expired');
           }
           return fail(502, 'provider_unavailable');
         } finally {
-          session.reading = false;
+          await Promise.resolve().then(release).catch(() => {});
         }
       }
       return fail(404, 'not_found');
@@ -264,5 +279,7 @@ export function createCgmServer(config, fetchProvider = fetch, servePreview) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  createCgmServer(configFromEnv(process.env)).listen(Number(process.env.PORT || 8080), '127.0.0.1');
+  const config = configFromEnv(process.env);
+  createCgmServer(config, fetch, undefined, sessionsFromEnv(process.env, config.origin + ':' + config.mode))
+    .listen(Number(process.env.PORT || 8080), '127.0.0.1');
 }

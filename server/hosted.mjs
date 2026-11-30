@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { extname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { configFromEnv, createCgmServer } from './index.mjs';
+import { sessionsFromEnv } from './sessions.mjs';
 
 const site = new URL('../site/', import.meta.url);
 const types = new Map([
@@ -76,7 +77,8 @@ export function createHostedServer(env, fetchProvider = fetch) {
     CGM_PUBLIC_ORIGIN: env.CGM_PUBLIC_ORIGIN || env.RENDER_EXTERNAL_URL,
     CGM_APP_PATH: '/',
   });
-  return createCgmServer(config, fetchProvider, serveSite);
+  const store = sessionsFromEnv(env, config.origin + ':' + config.mode);
+  return createCgmServer(config, fetchProvider, serveSite, store);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

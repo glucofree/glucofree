@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { configFromEnv, createCgmServer } from './index.mjs';
+import { sessionsFromEnv } from './sessions.mjs';
 
 const config = configFromEnv({
   CGM_PUBLIC_ORIGIN: 'https://traccia.example',
@@ -25,7 +26,7 @@ test('HTTP is accepted only for the explicit localhost Sandbox preview', () => {
   }));
 });
 
-async function setup(t) {
+async function setup(t, sessions) {
   const upstream = [];
   const server = createCgmServer(config, async (input, options) => {
     const url = new URL(input);
@@ -48,7 +49,7 @@ async function setup(t) {
       { systemTime: new Date(Date.parse(systemTime) - 300_000).toISOString().slice(0, -1),
         value: 39, status: 'low', unit: 'mg/dL', transmitterGeneration: 'g6' },
     ] });
-  }).listen(0, '127.0.0.1');
+  }, undefined, sessions).listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => server.close());
   const request = (route, options) => fetch(
@@ -110,4 +111,70 @@ test('mobile gets only a one-time app session after browser approval', async t =
   assert.equal((await check()).status, 401);
   const readings = await request('readings', { headers: { Authorization: 'Bearer ' + session.session } });
   assert.equal(readings.status, 200);
+});
+
+test('persistent Dexcom sessions survive a new backend and temporary storage failure', async t => {
+  const values = new Map();
+  let unavailable = false;
+  const redis = async (_url, options) => {
+    if (unavailable) return new Response(null, { status: 503 });
+    const [command, key, value, , , condition] = JSON.parse(options.body);
+    let result;
+    switch (command) {
+      case 'GET':
+        result = values.get(key) ?? null;
+        break;
+      case 'DEL':
+        result = Number(values.delete(key));
+        break;
+      case 'SET':
+        if ((condition === 'NX' && values.has(key)) ||
+            (condition === 'XX' && !values.has(key))) {
+          result = null;
+        } else {
+          values.set(key, value);
+          result = 'OK';
+        }
+        break;
+      case 'EVAL': {
+        const [, , , lock, owner] = JSON.parse(options.body);
+        result = values.get(lock) === owner ? Number(values.delete(lock)) : 0;
+        break;
+      }
+      default:
+        assert.fail('Unexpected Redis command');
+    }
+    return Response.json({ result });
+  };
+  const env = {
+    UPSTASH_REDIS_REST_URL: 'https://fixture.upstash.io',
+    UPSTASH_REDIS_REST_TOKEN: 'unit-test-token',
+    CGM_SESSION_KEY: 'ab'.repeat(32),
+  };
+  const store = () => sessionsFromEnv(env, 'fixture:sandbox', redis);
+  const first = await setup(t, store());
+  const start = await first.request('dexcom/connect');
+  const state = new URL(start.headers.get('location')).searchParams.get('state');
+  const callback = await first.request('dexcom/callback?code=fixture&state=' + state, {
+    headers: { Cookie: start.headers.get('set-cookie').split(';')[0] },
+  });
+  assert.equal(callback.status, 303);
+  const sessionCookie = callback.headers.getSetCookie()
+    .find(cookie => cookie.startsWith('__Host-traccia=')).split(';')[0];
+  const options = { headers: { Cookie: sessionCookie } };
+  const bearer = sessionCookie.split('=')[1];
+  assert.ok([...values.values()].every(value => !value.includes('REFRESH')));
+  assert.ok([...values.keys()].every(name => !name.includes(bearer)));
+
+  const second = await setup(t, store());
+  const status = await second.request('status', options);
+  assert.equal(status.headers.get('x-glucofree-session-store'), 'persistent');
+  assert.equal((await status.json()).connected, true);
+  unavailable = true;
+  assert.equal((await second.request('status', options)).status, 502);
+  unavailable = false;
+  assert.equal((await second.request('readings', options)).status, 200);
+  assert.equal(second.upstream[0].options.body.get('grant_type'), 'refresh_token');
+  assert.equal((await first.request('logout', { ...options, method: 'POST' })).status, 204);
+  assert.equal((await second.request('readings', options)).status, 401);
 });
