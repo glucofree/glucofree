@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: glucofree
+    runtime: node
+    region: frankfurt
+    plan: free
+    buildCommand: node --test server/index.test.mjs server/hosted.test.mjs
+    startCommand: node server/hosted.mjs
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: "24.x"
+      - key: HOST
+        value: 0.0.0.0
+      - key: DEXCOM_ENV
+        value: sandbox
+
