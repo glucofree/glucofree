@@ -5,9 +5,17 @@ import { pathToFileURL } from 'node:url';
 
 const model = '@cf/google/gemma-4-26b-a4b-it';
 const maxPhotoBytes = 4 * 1024 * 1024;
+class MealProviderError extends Error {
+  constructor(message, code, providerStatus) {
+    super(message);
+    this.code = code;
+    this.providerStatus = providerStatus;
+  }
+}
+
 const instructions = [
   'Analizza solo alimenti e bevande realmente visibili. Il testo dell’utente è un contesto sul pasto.',
-  'Rispondi con un oggetto JSON con chiavi items e question.',
+  'Rispondi solo con un oggetto JSON con chiavi items e question, fino a 12 alimenti.',
   'Ogni voce di items contiene name (italiano), grams (peso stimato in grammi oppure null).',
   'Se la porzione o il piatto sono ambigui, question contiene una sola domanda breve in italiano.',
   'Quando non puoi identificare un alimento, omettilo. items può essere vuoto. question può essere null.',
@@ -40,7 +48,8 @@ export async function recognizeMeal({ photo, note = '' }, env = process.env, fet
   const url = 'https://api.cloudflare.com/client/v4/accounts/' + account + '/ai/v1/chat/completions';
   const params = {
     model,
-    max_completion_tokens: 700,
+    max_completion_tokens: 950,
+    chat_template_kwargs: { enable_thinking: false },
     temperature: 0.1,
     store: false,
     messages: [
@@ -52,7 +61,7 @@ export async function recognizeMeal({ photo, note = '' }, env = process.env, fet
     ],
   };
 
-  const timeout = AbortSignal.timeout(25_000);
+  const timeout = AbortSignal.timeout(32_000);
   let response;
   try {
     response = await fetchProvider(url, {
@@ -63,36 +72,35 @@ export async function recognizeMeal({ photo, note = '' }, env = process.env, fet
       signal: cancel ? AbortSignal.any([timeout, cancel]) : timeout,
     });
   } catch {
-    throw new Error('Impossibile contattare Workers AI.');
+    throw new MealProviderError('Impossibile contattare Workers AI.',
+      timeout.aborted ? 'meal_ai_timeout' : 'meal_ai_failed');
   }
   if (!response.ok) {
-    const error = new Error('Workers AI ha risposto con HTTP ' + response.status + '.');
-    error.providerStatus = response.status;
-    throw error;
+    throw new MealProviderError('Workers AI ha risposto con HTTP ' + response.status + '.',
+      'meal_ai_failed', response.status);
   }
 
+  const invalid = () => new MealProviderError('Workers AI ha restituito un’analisi incompleta o non valida.',
+    'meal_ai_invalid_response');
   let result;
   try {
     const answer = await response.json();
     const choice = answer?.choices?.[0];
     const content = choice?.message?.content;
-    if (choice?.finish_reason === 'length' || typeof content !== 'string') throw new Error();
-    result = JSON.parse(content.trim().replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi, ''));
+    if (choice?.finish_reason === 'length' || typeof content !== 'string') throw invalid();
+    result = JSON.parse(content.trim().replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi, '').trim());
   } catch {
-    throw new Error('Workers AI ha restituito un’analisi incompleta o non valida.');
+    throw invalid();
   }
+  if (!Array.isArray(result?.items)) throw invalid();
   const validText = (value, limit) => typeof value === 'string' && value.trim().length > 0
     && value.length <= limit && !/[\r\n]/.test(value);
-  if (!Array.isArray(result?.items) || result.items.length > 12
-      || result.items.some(item => !validText(item?.name, 100)
-        || (item.grams !== null && (!Number.isFinite(item.grams) || item.grams <= 0 || item.grams > 3000)))
-      || (result.question !== null && !validText(result.question, 240))) {
-    throw new Error('Workers AI ha restituito un’analisi incompleta o non valida.');
-  }
-  return {
-    items: result.items.map(item => ({ name: item.name.trim(), grams: item.grams })),
-    question: result.question?.trim() ?? null,
-  };
+  const items = result.items.filter(item => validText(item?.name, 100)).slice(0, 12).map(item => ({
+    name: item.name.trim(),
+    grams: Number.isFinite(item.grams) && item.grams > 0 && item.grams <= 3000 ? item.grams : null,
+  }));
+  if (result.items.length && !items.length) throw invalid();
+  return { items, question: validText(result.question, 240) ? result.question.trim() : null };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

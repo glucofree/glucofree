@@ -148,6 +148,29 @@ test('anonymous meal uploads are validated and stripped of metadata before infer
   assert.equal(calls, 1);
 });
 
+test('an optional missing portion does not discard other recognized meal items', async t => {
+  const request = await run(t, cloudConfig, (_url, options) => {
+    assert.equal(JSON.parse(options.body).chat_template_kwargs.enable_thinking, false);
+    return Response.json({ choices: [{ finish_reason: 'stop', message: { content:
+      JSON.stringify({ items: [{ name: 'Focaccia', grams: 55 }, { name: 'Tonno' }] })
+    } }] });
+  });
+  const response = await request(meals, mealPost(null));
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    items: [{ name: 'Focaccia', grams: 55 }, { name: 'Tonno', grams: null }], question: null,
+  });
+});
+
+test('an incomplete model reply has a distinct client error', async t => {
+  const request = await run(t, cloudConfig, () => Response.json({
+    choices: [{ finish_reason: 'length', message: { content: '{' } }],
+  }));
+  const response = await request(meals, mealPost(null));
+  assert.equal(response.status, 502);
+  assert.deepEqual(await response.json(), { error: 'meal_ai_invalid_response' });
+});
+
 test('meal quotas count submitted jobs across clients and group IPv6 privacy addresses', async t => {
   let calls = 0;
   const request = await run(t, { ...cloudConfig, RENDER: 'true' }, () => {

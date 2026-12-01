@@ -195,6 +195,8 @@ export function createMealHandler(env, fetchProvider) {
     } catch (error) {
       if (error instanceof MealRequestError) return fail(error.status, error.message);
       if (error.providerStatus === 429) return fail(429, 'provider_quota_reached', { 'Retry-After': '60' });
+      if (error.code === 'meal_ai_timeout') return fail(504, error.code);
+      if (error.code === 'meal_ai_invalid_response') return fail(502, error.code);
       return fail(502, 'meal_ai_failed');
     } finally {
       jobs--;
