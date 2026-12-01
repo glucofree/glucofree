@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="GlucoFree è un’app CGM in sviluppo per consultare l’andamento del glucosio e personalizzare grafico e avvisi. Scopri le integrazioni in prova.">
+  <meta name="description" content="GlucoFree riunisce andamento del glucosio, diario dei pasti, profilo terapeutico e report dei 90 giorni. Scopri le funzioni e la compatibilità dei sensori.">
   <meta name="theme-color" content="#111316">
-  <title>GlucoFree — L’andamento del glucosio, a colpo d’occhio</title>
+  <title>GlucoFree — Glicemia, diario e report in un’app</title>
   <link rel="icon" href="./assets/glucofree.png" type="image/png">
-  <link rel="stylesheet" href="./styles.css">
-  <script src="./preview.js" defer></script>
+  <link rel="stylesheet" href="./styles.css?v=0601">
+  <script src="./preview.js?v=0601" defer></script>
 </head>
 <body>
   <a class="skip" href="#contenuto">Vai al contenuto</a>
@@ -20,6 +20,7 @@
       </a>
       <nav aria-label="Navigazione principale">
         <a href="#funzioni">Funzioni</a>
+        <a href="#report">Report</a>
         <a href="#compatibilita">Compatibilità</a>
         <a class="nav-stores" href="#store">Disponibilità</a>
       </nav>
@@ -29,10 +30,12 @@
   <main id="contenuto">
     <section class="wrap hero" aria-labelledby="hero-title">
       <div class="hero-copy">
-        <p class="section-note">Monitoraggio continuo del glucosio</p>
-        <h1 id="hero-title">La glicemia<br><span>a colpo d’occhio</span></h1>
-        <p class="intro">Consulta le letture del tuo sensore. Scegli come vedere il grafico e come ricevere gli avvisi.</p>
-        <a class="button button-primary" href="#compatibilita">Verifica la compatibilità <span aria-hidden="true">↓</span></a>
+        <h1 id="hero-title">La glicemia nel <span>contesto della tua giornata.</span></h1>
+        <p class="intro">Le letture del sensore, i pasti e la terapia nello stesso diario. Ritrova gli andamenti che si ripetono e porta alla visita un report dei 90 giorni.</p>
+        <div class="hero-actions">
+          <a class="button button-primary" href="#funzioni">Scopri le funzioni <span aria-hidden="true">↓</span></a>
+          <a class="hero-link" href="#compatibilita">Verifica la compatibilità</a>
+        </div>
       </div>
 
       <figure class="preview" aria-labelledby="preview-title">
@@ -91,17 +94,28 @@
     <section id="funzioni" class="section features" aria-labelledby="features-title">
       <div class="wrap section-grid">
         <div class="section-heading">
-          <p class="section-note">Dentro l’app</p>
-          <h2 id="features-title">Grafico, avvisi e colori</h2>
+                    <h2 id="features-title">Un diario che dà contesto alle letture.</h2>
         </div>
         <dl class="feature-list">
+          <div>
+            <dt>Diario dei pasti e degli eventi</dt>
+            <dd>Registra pasti, attività, sintomi, insulina e glicemie manuali. Ritrova i pasti sul grafico e riusa le ricette che prepari spesso.</dd>
+          </div>
+          <div>
+            <dt>Carboidrati da una foto</dt>
+            <dd>Quando il servizio è disponibile, scatta una foto e aggiungi un dettaglio come il peso della porzione. Rivedi gli alimenti e le quantità proposte, poi applica i valori del catalogo nutrizionale o dell’etichetta.</dd>
+          </div>
+          <div>
+            <dt>Profilo terapeutico</dt>
+            <dd>Registra il tipo di insulina, la somministrazione con penne o microinfusore e la basale in uso. Lo storico conserva le date in cui è cambiata la terapia.</dd>
+          </div>
           <div>
             <dt>Grafico e storico</dt>
             <dd>Scegli l’intervallo del grafico, la fascia di riferimento e l’unità di misura. Su Android puoi vedere l’ultima lettura e il grafico in una notifica silenziosa.</dd>
           </div>
           <div>
             <dt>Avvisi e suonerie</dt>
-            <dd>Per gli avvisi ordinari puoi scegliere solo suono, solo vibrazione, entrambi o disattivarli. Nelle letture correnti del sensore, l’avviso urgente a 50 mg/dL o meno resta attivo.</dd>
+            <dd>Per gli avvisi ordinari puoi scegliere solo suono, solo vibrazione, entrambi o disattivarli. Con le letture Bluetooth di LinX, l’avviso urgente a 50 mg/dL o meno resta configurato nell’app. La consegna dipende dalle impostazioni Android.</dd>
           </div>
           <div>
             <dt>Colori dell’app e del grafico</dt>
@@ -111,9 +125,76 @@
       </div>
     </section>
 
+    <section id="report" class="section report" aria-labelledby="report-title">
+      <div class="wrap section-grid">
+        <div class="section-heading">
+          <h2 id="report-title">90 giorni,<br>ora per ora.</h2>
+          <p>Il report mostra una giornata di 24 ore. Ogni punto rappresenta la glicemia media di quell’ora, calcolata sui dati disponibili nei 90 giorni.</p>
+          <p>Puoi consultare gli andamenti ricorrenti in app e scaricare il PDF con i dettagli che vuoi portare alla visita.</p>
+        </div>
+
+        <figure class="report-figure" aria-labelledby="report-caption">
+          <figcaption class="preview-caption" id="report-caption">
+            <span>Profilo medio delle 24 ore</span>
+            <span class="preview-mode">Dati dimostrativi</span>
+          </figcaption>
+          <div class="report-chart">
+            <div class="report-axis" aria-hidden="true"><span>180</span><span>130</span><span>80</span></div>
+            <div class="report-plot">
+              <svg role="img" aria-labelledby="hourly-title hourly-desc" viewBox="0 0 500 196" preserveAspectRatio="none">
+                <title id="hourly-title">Profilo dimostrativo di glicemia media oraria</title>
+                <desc id="hourly-desc">Ventiquattro punti illustrativi in milligrammi per decilitro, uno per ora dalle 00:00 alle 23:00.</desc>
+                <path class="chart-grid" d="M0 20H500 M0 100H500 M0 180H500 M20 20V180 M140 20V180 M260 20V180 M380 20V180 M480 20V180"/>
+                <polyline class="trace" points="20,119.2 40,125.6 60,132.0 80,136.8 100,140.0 120,133.6 140,120.8 160,104.8 180,88.8 200,80.8 220,92.0 240,101.6 260,93.6 280,71.2 300,66.4 320,79.2 340,93.6 360,101.6 380,96.8 400,80.8 420,69.6 440,82.4 460,96.8 480,109.6"/>
+                <path class="report-dots" d="M20 119.2h.01 M40 125.6h.01 M60 132.0h.01 M80 136.8h.01 M100 140.0h.01 M120 133.6h.01 M140 120.8h.01 M160 104.8h.01 M180 88.8h.01 M200 80.8h.01 M220 92.0h.01 M240 101.6h.01 M260 93.6h.01 M280 71.2h.01 M300 66.4h.01 M320 79.2h.01 M340 93.6h.01 M360 101.6h.01 M380 96.8h.01 M400 80.8h.01 M420 69.6h.01 M440 82.4h.01 M460 96.8h.01 M480 109.6h.01"/>
+                <g id="report-marker" aria-hidden="true" visibility="hidden">
+                  <path class="marker" id="report-guide"/>
+                  <path class="endpoint" id="report-point"/>
+                </g>
+              </svg>
+              <div class="report-times" aria-hidden="true"><span>00</span><span>06</span><span>12</span><span>18</span><span>23</span></div>
+            </div>
+          </div>
+          <div class="report-inspector" hidden>
+            <label for="report-hour">Esplora per ora</label>
+            <output id="report-value" for="report-hour">12:00 · 134 mg/dL</output>
+            <input id="report-hour" type="range" min="0" max="23" value="12" step="1" aria-valuetext="12:00, 134 milligrammi per decilitro">
+          </div>
+          <details class="report-values">
+            <summary>Valori dimostrativi per ora</summary>
+            <dl>
+              <div><dt>00:00</dt><dd>118 mg/dL</dd></div>
+              <div><dt>01:00</dt><dd>114 mg/dL</dd></div>
+              <div><dt>02:00</dt><dd>110 mg/dL</dd></div>
+              <div><dt>03:00</dt><dd>107 mg/dL</dd></div>
+              <div><dt>04:00</dt><dd>105 mg/dL</dd></div>
+              <div><dt>05:00</dt><dd>109 mg/dL</dd></div>
+              <div><dt>06:00</dt><dd>117 mg/dL</dd></div>
+              <div><dt>07:00</dt><dd>127 mg/dL</dd></div>
+              <div><dt>08:00</dt><dd>137 mg/dL</dd></div>
+              <div><dt>09:00</dt><dd>142 mg/dL</dd></div>
+              <div><dt>10:00</dt><dd>135 mg/dL</dd></div>
+              <div><dt>11:00</dt><dd>129 mg/dL</dd></div>
+              <div><dt>12:00</dt><dd>134 mg/dL</dd></div>
+              <div><dt>13:00</dt><dd>148 mg/dL</dd></div>
+              <div><dt>14:00</dt><dd>151 mg/dL</dd></div>
+              <div><dt>15:00</dt><dd>143 mg/dL</dd></div>
+              <div><dt>16:00</dt><dd>134 mg/dL</dd></div>
+              <div><dt>17:00</dt><dd>129 mg/dL</dd></div>
+              <div><dt>18:00</dt><dd>132 mg/dL</dd></div>
+              <div><dt>19:00</dt><dd>142 mg/dL</dd></div>
+              <div><dt>20:00</dt><dd>149 mg/dL</dd></div>
+              <div><dt>21:00</dt><dd>141 mg/dL</dd></div>
+              <div><dt>22:00</dt><dd>132 mg/dL</dd></div>
+              <div><dt>23:00</dt><dd>124 mg/dL</dd></div>
+            </dl>
+          </details>
+        </figure>
+      </div>
+    </section>
+
     <section id="compatibilita" class="wrap section section-grid" aria-labelledby="compatibility-title">
       <div class="section-heading">
-        <p class="section-note">Compatibilità</p>
         <h2 id="compatibility-title">Sensori e servizi</h2>
         <p>GlucoFree è in sviluppo. Per il monitoraggio quotidiano, mantieni attivo il sistema che usi abitualmente.</p>
       </div>
@@ -136,9 +217,8 @@
     <section id="store" class="stores section" aria-labelledby="store-title">
       <div class="wrap section-grid">
         <div class="section-heading">
-          <p class="section-note">Disponibilità</p>
           <h2 id="store-title">GlucoFree sugli store</h2>
-          <p>L’app è in sviluppo per Android e iOS. I link aprono le vetrine ufficiali degli store.</p>
+          <p>GlucoFree è in sviluppo. I link aprono le vetrine ufficiali degli store, dove l’app non è ancora pubblicata.</p>
         </div>
         <div class="store-links">
           <a class="store-link" href="https://play.google.com/store/apps?hl=it">

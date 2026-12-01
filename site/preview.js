@@ -1,4 +1,5 @@
 // Illustrative data only. The preview has no access to the reader's account.
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 const history = [
   132, 141, 156, 163, 171, 187, 194, 183, 170, 148, 137, 130,
   123, 112, 106, 97, 101, 107, 121, 135, 147, 141, 132, 119,
@@ -19,6 +20,7 @@ const description = document.querySelector('#chart-description');
 const summary = document.querySelector('#preview-summary');
 
 function update(hours, selected) {
+  if (selected.getAttribute('aria-pressed') === 'true') return;
   const values = history.slice(-(hours * 4 + 1));
   const points = values.map((value, index) => {
     const x = Math.round(index * 480 / (values.length - 1));
@@ -26,6 +28,13 @@ function update(hours, selected) {
     return (index === 0 ? 'M' : 'L') + x + ' ' + y;
   });
   trace.setAttribute('d', points.join(' '));
+  if (!reducedMotion.matches && typeof trace.animate === 'function') {
+    trace.getAnimations().forEach(animation => animation.cancel());
+    trace.animate([{ opacity: .4 }, { opacity: 1 }], {
+      duration: 220,
+      easing: 'ease-out',
+    });
+  }
 
   for (const button of buttons) {
     button.setAttribute('aria-pressed', String(button === selected));
@@ -45,3 +54,40 @@ for (const button of buttons) {
 }
 ranges.hidden = false;
 
+const figure = document.querySelector('.report-figure');
+const reportHour = document.querySelector('#report-hour');
+const reportValue = document.querySelector('#report-value');
+const reportMarker = document.querySelector('#report-marker');
+const reportGuide = document.querySelector('#report-guide');
+const reportPoint = document.querySelector('#report-point');
+const reportSamples = [...figure.querySelectorAll('.report-values dd')]
+  .map(element => Number.parseInt(element.textContent, 10));
+
+function selectReportHour() {
+  const hour = Number(reportHour.value);
+  const average = reportSamples[hour];
+  const time = String(hour).padStart(2, '0') + ':00';
+  const x = 20 + hour * 20;
+  const y = 20 + (180 - average) * 1.6;
+  reportValue.value = time + ' · ' + average + ' mg/dL';
+  reportHour.setAttribute('aria-valuetext', time + ', ' + average + ' milligrammi per decilitro');
+  reportGuide.setAttribute('d', 'M' + x + ' ' + y + 'V180');
+  reportPoint.setAttribute('d', 'M' + x + ' ' + y + 'h.01');
+}
+
+if (reportSamples.length === 24 && reportSamples.every(Number.isFinite)) {
+  reportHour.addEventListener('input', selectReportHour);
+  selectReportHour();
+  reportMarker.removeAttribute('visibility');
+  reportHour.closest('.report-inspector').hidden = false;
+}
+
+if ('IntersectionObserver' in window && !reducedMotion.matches) {
+  const observer = new IntersectionObserver(entries => {
+    if (entries.some(entry => entry.isIntersecting)) {
+      figure.classList.add('entered');
+      observer.disconnect();
+    }
+  }, { threshold: .22 });
+  observer.observe(figure);
+}
