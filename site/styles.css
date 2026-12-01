@@ -173,7 +173,7 @@ h2 { font-size: clamp(36px, 4.1vw, 60px); line-height: 1.06; letter-spacing: -.0
 .report-values dd { color: var(--secondary); }
 .stores { background: var(--panel); }
 .stores .section-grid { align-items: center; }
-.store-links { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.store-links { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .store-link { display: grid; grid-template-columns: 20px 1fr auto; gap: 12px; align-items: center; padding: 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); text-decoration: none; transition: background 160ms var(--ease), border-color 160ms var(--ease); }
 .store-link:hover { border-color: var(--muted); background: var(--page); }
 .store-link svg { width: 20px; height: 20px; color: var(--secondary); }
@@ -181,11 +181,12 @@ h2 { font-size: clamp(36px, 4.1vw, 60px); line-height: 1.06; letter-spacing: -.0
 .store-link strong { font-weight: 600; }
 .store-link small { color: var(--secondary); font-size: 13px; }
 .store-arrow { color: var(--secondary); font-size: 20px; }
-.footer { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-block: 24px; }
+.footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; padding-block: 24px; }
 .footer .brand { font-size: 17px; }
 .footer > a:last-child { color: var(--secondary); text-decoration: none; font-size: 14px; }
 
 @media (max-width: 1120px) {
+  .store-links { grid-template-columns: 1fr; }
   .hero, .section-grid { gap: 40px; }
 }
 @media (max-width: 860px) {
@@ -219,7 +220,6 @@ h2 { font-size: clamp(36px, 4.1vw, 60px); line-height: 1.06; letter-spacing: -.0
   .preview-chart { grid-template-columns: 20px minmax(0, 1fr); margin-inline: 12px; padding: 12px 12px 12px 4px; gap: 8px; }
   .preview-foot { gap: 8px 12px; padding: 12px 12px 16px; }
   .section { padding-block: 48px; }
-  .store-links { grid-template-columns: 1fr; }
 }
 @media (max-width: 360px) {
   .preview-caption { font-size: 13px; }
