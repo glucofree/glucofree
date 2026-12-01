@@ -5,10 +5,10 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createHostedServer } from './hosted.mjs';
 
-async function run(t, env) {
-  const server = createHostedServer(env, () => {
-    assert.fail('Preview tests do not call the Dexcom API');
-  }).listen(0, '127.0.0.1');
+async function run(t, env, provider = () => {
+  assert.fail('Unexpected upstream request');
+}) {
+  const server = createHostedServer(env, provider).listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => server.close());
   return (path, options) => fetch('http://127.0.0.1:' + server.address().port + path, {
@@ -75,3 +75,124 @@ test('partial Dexcom configuration fails during startup', () => {
     DEXCOM_CLIENT_ID: 'fixture',
   }), /missing Dexcom credentials/);
 });
+
+
+const meals = '/api/meals/recognize';
+const cloudConfig = {
+  CLOUDFLARE_ACCOUNT_ID: 'a'.repeat(32),
+  CLOUDFLARE_API_TOKEN: 'test-token',
+  RENDER_EXTERNAL_URL: 'https://glucofree.example',
+};
+const cleanPng = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a9kQAAAAASUVORK5CYII=',
+  'base64',
+);
+const result = { items: [{ name: 'Focaccia', grams: 55 }], question: null };
+const answer = () => Response.json({
+  choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(result) } }],
+});
+const mealPost = (address, body = { image: cleanPng.toString('base64') }) => ({
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json', ...(address && { 'CF-Connecting-IP': address }) },
+  body: JSON.stringify(body),
+});
+
+test('meal readiness checks configuration without sending requests to Cloudflare', async t => {
+  const unset = await run(t, {});
+  assert.equal((await unset('/api/meals/status')).status, 503);
+  assert.equal((await unset(meals, mealPost())).status, 503);
+  const request = await run(t, cloudConfig);
+  assert.equal((await request('/api/meals/status')).status, 204);
+  assert.equal((await request('/api/meals/status', { method: 'HEAD' })).status, 204);
+  assert.equal((await request(meals)).headers.get('allow'), 'POST');
+});
+
+test('anonymous meal uploads are validated and stripped of metadata before inference', async t => {
+  const metadata = Buffer.from('00000007744558747072697661746500000000', 'hex');
+  const raw = Buffer.concat([cleanPng.subarray(0, 33), metadata, cleanPng.subarray(33)]);
+  let calls = 0;
+  const request = await run(t, cloudConfig, (url, options) => {
+    calls++;
+    assert.match(url, /^https:\/\/api\.cloudflare\.com\/.*\/ai\/v1\/chat\/completions$/);
+    assert.equal(options.headers.Authorization, 'Bearer test-token');
+    assert.equal(options.redirect, 'error');
+    const sent = JSON.parse(options.body);
+    assert.equal(sent.model, '@cf/google/gemma-4-26b-a4b-it');
+    assert.equal(sent.store, false);
+    assert.equal(sent.messages[1].content[1].image_url.url,
+      'data:image/png;base64,' + cleanPng.toString('base64'));
+    assert.equal(JSON.parse(sent.messages[1].content[0].text).notaSulPasto, 'mezzo piatto');
+    return answer();
+  });
+  const blocked = mealPost(null);
+  blocked.headers.Origin = 'https://other.example';
+  assert.equal((await request(meals, blocked)).status, 403);
+  const oversized = Buffer.from(cleanPng);
+  oversized.writeUInt32BE(1601, 16);
+  for (const body of [
+    { image: 'x' },
+    { image: ' !!!!===', note: '' },
+    { image: oversized.toString('base64') },
+    { image: cleanPng.toString('base64'), note: 'x'.repeat(501) },
+    { image: cleanPng.toString('base64'), glucose: 115 },
+  ]) assert.equal((await request(meals, mealPost(null, body))).status, 400);
+  const tooLarge = { image: Buffer.alloc(2 * 1024 * 1024 + 1).toString('base64') };
+  assert.equal((await request(meals, mealPost(null, tooLarge))).status, 413);
+  const allowed = mealPost(null, { image: raw.toString('base64'), note: ' mezzo piatto ' });
+  allowed.headers.Origin = cloudConfig.RENDER_EXTERNAL_URL;
+  const response = await request(meals, allowed);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.equal(response.headers.get('access-control-allow-origin'), null);
+  assert.deepEqual(await response.json(), result);
+  assert.equal(calls, 1);
+});
+
+test('meal quotas count submitted jobs across clients and group IPv6 privacy addresses', async t => {
+  let calls = 0;
+  const request = await run(t, { ...cloudConfig, RENDER: 'true' }, () => {
+    calls++;
+    return answer();
+  });
+  for (let index = 0; index < 6; index++) {
+    assert.equal((await request(meals, mealPost('2001:db8::' + (index + 1)))).status, 200);
+  }
+  const clientLimit = await request(meals, mealPost('2001:db8::19'));
+  assert.equal(clientLimit.status, 429);
+  assert.deepEqual(await clientLimit.json(), { error: 'meal_quota_reached' });
+  for (let index = 0; index < 18; index++) {
+    assert.equal((await request(meals, mealPost('192.0.2.' + (index + 1)))).status, 200);
+  }
+  const totalLimit = await request(meals, mealPost('192.0.2.90'));
+  assert.equal(totalLimit.status, 429);
+  assert.ok(Number(totalLimit.headers.get('retry-after')) > 0);
+  assert.equal(calls, 24);
+});
+
+test('meal throttles malformed attempts and bounds simultaneous AI calls', async t => {
+  const concurrencyReached = Promise.withResolvers();
+  const gate = Promise.withResolvers();
+  let calls = 0;
+  const request = await run(t, { ...cloudConfig, RENDER: 'true' }, async () => {
+    if (++calls === 3) concurrencyReached.resolve();
+    await gate.promise;
+    return answer();
+  });
+  for (let index = 0; index < 10; index++) {
+    assert.equal((await request(meals, mealPost('192.0.2.2', {}))).status, 400);
+  }
+  const throttled = await request(meals, mealPost('192.0.2.2'));
+  assert.equal(throttled.status, 429);
+  assert.deepEqual(await throttled.json(), { error: 'retry_later' });
+  const pending = [3, 4, 5].map(part => request(meals, mealPost('192.0.2.' + part)));
+  try {
+    await concurrencyReached.promise;
+    const busy = await request(meals, mealPost('192.0.2.6'));
+    assert.equal(busy.status, 429);
+    assert.deepEqual(await busy.json(), { error: 'busy' });
+  } finally {
+    gate.resolve();
+  }
+  assert.deepEqual((await Promise.all(pending)).map(response => response.status), [200, 200, 200]);
+});
+

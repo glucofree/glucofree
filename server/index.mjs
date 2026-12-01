@@ -7,6 +7,7 @@ import { createMemorySessions, sessionsFromEnv } from './sessions.mjs';
 
 const prefix = '/api/cgm/';
 const authLifetime = 10 * 60_000;
+const dayMs = 86_400_000;
 const token = () => randomBytes(32).toString('base64url');
 const providers = {
   sandbox: 'https://sandbox-api.dexcom.com',
@@ -70,7 +71,7 @@ function normalizeReadings(data, start, end) {
 }
 
 export function createCgmServer(config, fetchProvider = fetch, servePreview,
-  sessions = createMemorySessions()) {
+  sessions = createMemorySessions(), httpOptions = {}) {
   const attempts = new Map();
   const nativeTickets = new Map();
   const sessionLifetime = sessions.lifetime;
@@ -117,7 +118,7 @@ export function createCgmServer(config, fetchProvider = fetch, servePreview,
 
   const expiry = setInterval(() => expire(Date.now()), 60_000);
   expiry.unref();
-  const server = createServer(async (req, res) => {
+  const server = createServer(httpOptions, async (req, res) => {
     if (servePreview && !req.url.startsWith(prefix)) {
       await servePreview(req, res);
       return;
@@ -229,6 +230,12 @@ export function createCgmServer(config, fetchProvider = fetch, servePreview,
       }
       if (method === 'GET' && route === prefix + 'readings') {
         if (!await sessions.get(sessionKey)) return fail(401, 'not_connected');
+        const requestedDays = url.searchParams.getAll('days');
+        if (requestedDays.length > 1 || (requestedDays.length === 1
+            && !/^(?:[1-9]|[1-8][0-9]|90)$/.test(requestedDays[0]))) {
+          return fail(400, 'invalid_reading_window');
+        }
+        const days = Number(requestedDays[0] ?? 4);
         const release = await sessions.lock(sessionKey);
         if (!release) return fail(429, 'request_in_progress');
         try {
@@ -240,24 +247,38 @@ export function createCgmServer(config, fetchProvider = fetch, servePreview,
             if (!await sessions.update(sessionKey, session)) return fail(401, 'not_connected');
           }
           const end = Math.floor(now / 1000) * 1000;
-          const start = end - 96 * 60 * 60_000;
-          const egvs = new URL('/v3/users/self/egvs', config.provider);
-          // The Sandbox expects UTC date bounds in the form YYYY-MM-DDTHH:mm:ss.
-          egvs.search = new URLSearchParams({
-            startDate: new Date(start).toISOString().slice(0, 19),
-            endDate: new Date(end).toISOString().slice(0, 19),
-          });
-          const response = await fetchProvider(egvs, { redirect: 'error',
-            headers: { Authorization: 'Bearer ' + session.access }, signal: AbortSignal.timeout(12_000) });
-          if (response.status === 401) await sessions.update(sessionKey, { ...session, accessUntil: 0 });
-          if (!response.ok) return fail(response.status === 429 ? 429 : 502, 'provider_unavailable');
-          const readings = normalizeReadings(await response.json(), start, end);
+          const start = end - days * dayMs;
+          const upstreamWindows = [];
+          // Dexcom's v3 API accepts at most 30 days per request, with an exclusive end.
+          // https://ui-g7int-us.platform.dexcomdev.com/docs/dexcomv3/endpoint-overview
+          for (let from = start; from < end; from += 30 * dayMs) {
+            upstreamWindows.push([from, Math.min(from + 30 * dayMs, end)]);
+          }
+          const signal = AbortSignal.timeout(12_000);
+          const windows = await Promise.all(upstreamWindows.map(async ([from, to]) => {
+            const egvs = new URL('/v3/users/self/egvs', config.provider);
+            egvs.search = new URLSearchParams({
+              startDate: new Date(from).toISOString().slice(0, 19),
+              endDate: new Date(to).toISOString().slice(0, 19),
+            });
+            const response = await fetchProvider(egvs, { redirect: 'error',
+              headers: { Authorization: 'Bearer ' + session.access }, signal });
+            return { status: response.status, readings: response.ok
+              ? normalizeReadings(await response.json(), from, to) : null };
+          }));
+          if (windows.some(window => window.status === 401)) {
+            await sessions.update(sessionKey, { ...session, accessUntil: 0 });
+          }
+          if (windows.some(window => !window.readings)) {
+            return fail(windows.some(window => window.status === 429) ? 429 : 502, 'provider_unavailable');
+          }
+          const readings = windows.flatMap(window => window.readings);
           if (sessions.renewWithin && session.until - now < sessions.renewWithin) {
             if (!await sessions.update(sessionKey, { ...session, until: now + sessionLifetime })) {
               return fail(401, 'not_connected');
             }
           } else if (!await sessions.get(sessionKey)) return fail(401, 'not_connected');
-          return json(200, { mode: config.mode, readings });
+          return json(200, { mode: config.mode, readings, ...(requestedDays.length && { days }) });
         } catch (error) {
           if (error.invalidGrant) {
             await sessions.delete(sessionKey);

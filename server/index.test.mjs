@@ -26,12 +26,12 @@ test('HTTP is accepted only for the explicit localhost Sandbox preview', () => {
   }));
 });
 
-async function setup(t, sessions) {
+async function setup(t, sessions, requestDays = 4) {
   const upstream = [];
   const server = createCgmServer(config, async (input, options) => {
     const url = new URL(input);
     const path = url.pathname;
-    upstream.push({ path, options });
+    upstream.push({ path, options, url });
     if (path.endsWith('/token')) {
       return Response.json({ access_token: 'UPSTREAM', refresh_token: 'REFRESH',
         expires_in: options.body.get('grant_type') === 'authorization_code' ? 2 : 7200 });
@@ -41,8 +41,8 @@ async function setup(t, sessions) {
     }
     const start = Date.parse(url.searchParams.get('startDate') + 'Z');
     const end = Date.parse(url.searchParams.get('endDate') + 'Z');
-    assert.equal(end - start, 96 * 60 * 60_000);
-    const systemTime = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString();
+    assert.equal(end - start, Math.min(30, requestDays) * 86_400_000);
+    const systemTime = new Date(end - 3 * 60 * 60 * 1000).toISOString();
     return Response.json({ records: [
       { systemTime, value: 122, unit: 'mg/dL', trend: 'flat', transmitterGeneration: 'g7', transmitterId: 'PRIVATE' },
       { systemTime: 'invalid', value: 110, unit: 'mg/dL' },
@@ -87,6 +87,33 @@ test('web connection binds callback to browser, fetches documented EGV records a
   assert.equal((await request('logout', { method: 'POST', headers: { ...headers, Origin: 'https://other.example' } })).status, 403);
   assert.equal((await request('logout', { method: 'POST', headers })).status, 204);
   assert.equal((await request('readings', { headers })).status, 401);
+});
+
+test('90-day Dexcom history joins three 30-day windows without changing sandbox metadata', async t => {
+  const { request, upstream } = await setup(t, undefined, 90);
+  assert.equal((await request('readings?days=90')).status, 401);
+  const start = await request('dexcom/connect');
+  const state = new URL(start.headers.get('location')).searchParams.get('state');
+  const finish = await request('dexcom/callback?code=fixture&state=' + state, {
+    headers: { Cookie: start.headers.get('set-cookie').split(';')[0] },
+  });
+  const session = finish.headers.getSetCookie().find(cookie => cookie.startsWith('__Host-traccia='));
+  const headers = { Cookie: session.split(';')[0] };
+  for (const days of ['0', '91', '1.5', '7&days=28']) {
+    assert.equal((await request('readings?days=' + days, { headers })).status, 400);
+  }
+  const response = await request('readings?days=90', { headers });
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.mode, 'sandbox');
+  assert.equal(body.days, 90);
+  assert.equal(body.readings.length, 6);
+  assert.deepEqual(body.readings.map(reading => reading.timestamp),
+    body.readings.map(reading => reading.timestamp).toSorted());
+  const windows = upstream.filter(call => call.path.endsWith('/egvs')).map(call => call.url.searchParams);
+  assert.equal(windows.length, 3);
+  assert.equal(windows[0].get('endDate'), windows[1].get('startDate'));
+  assert.equal(windows[1].get('endDate'), windows[2].get('startDate'));
 });
 
 test('mobile gets only a one-time app session after browser approval', async t => {

@@ -6,6 +6,7 @@ import { extname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { configFromEnv, createCgmServer } from './index.mjs';
 import { sessionsFromEnv } from './sessions.mjs';
+import { createMealHandler } from './meal-api.mjs';
 
 const site = new URL('../site/', import.meta.url);
 const types = new Map([
@@ -24,6 +25,7 @@ const types = new Map([
   ['.woff2', 'font/woff2'],
 ]);
 const safeSegment = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
+const httpOptions = { headersTimeout: 15_000, requestTimeout: 45_000, connectionsCheckingInterval: 5_000 };
 
 async function serveSite(req, res) {
   const path = req.url.split('?')[0];
@@ -68,9 +70,15 @@ async function serveSite(req, res) {
 }
 
 export function createHostedServer(env, fetchProvider = fetch) {
+  const meals = createMealHandler(env, fetchProvider);
+  const servePublic = (req, res) => {
+    const path = req.url.split('?')[0];
+    if (path === '/api/meals/status' || path === '/api/meals/recognize') return meals(req, res);
+    return serveSite(req, res);
+  };
   if (!env.DEXCOM_CLIENT_ID && !env.DEXCOM_CLIENT_SECRET) {
     // The site can launch before OAuth is configured with the assigned hostname.
-    return createServer(serveSite);
+    return createServer(httpOptions, servePublic);
   }
   const config = configFromEnv({
     ...env,
@@ -78,7 +86,7 @@ export function createHostedServer(env, fetchProvider = fetch) {
     CGM_APP_PATH: '/',
   });
   const store = sessionsFromEnv(env, config.origin + ':' + config.mode);
-  return createCgmServer(config, fetchProvider, serveSite, store);
+  return createCgmServer(config, fetchProvider, servePublic, store, httpOptions);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
