@@ -22,35 +22,8 @@ Su Android, la **Notifica silenziosa con grafico** mostra l’ultima lettura Dex
 
 Con lo storico Dexcom aperto, GlucoFree controlla le nuove letture ogni cinque minuti e appena torni nell’app. **Ultimo controllo Dexcom** indica quando è riuscito l’ultimo download. La data della lettura indica quando è stata registrata dal sensore o dal profilo Sandbox.
 
-## Compilazione e verifica
-
-    flutter pub get
-    flutter analyze
-    flutter test
-    flutter build apk --debug
-    flutter build web --release --base-href /traccia-cgm/ --output build/local-preview/traccia-cgm --no-web-resources-cdn
-
-Su questo PC Flutter è in `%LOCALAPPDATA%\CGMDev\flutter\bin`. L’APK locale è `build/glucofree.apk`. L’app principale usa l’identificativo `dev.tracciacgm.cgm_app`. La build **GlucoFree - Test BLE** usa l’identificativo `dev.tracciacgm.cgm_app.diagnostics` e può essere installata sullo stesso dispositivo.
-
-## Redirect URI Dexcom
-
-Il Redirect URI è l’indirizzo del backend che riceve il browser dopo l’accesso e il consenso su Dexcom. In **My Apps → GlucoFree**, salva lo stesso URI che il backend usa per OAuth, incluso protocollo, porta, percorso e assenza di slash finale. [Autenticazione Dexcom](https://developer.dexcom.com/docs/dexcom/authentication)
-
-Per il test Sandbox sul PC, usa `http://localhost:8080/api/cgm/dexcom/callback` se il portale lo accetta. Compila il frontend e avvia il server locale da PowerShell. Il server chiede le credenziali nella sessione e le usa in memoria.
-
-    flutter build web --release --dart-define=CGM_LOCAL_SANDBOX=true --dart-define=CGM_BACKEND_URL=http://localhost:8080 --base-href /traccia-cgm/ --output build/dexcom-sandbox-web --no-web-resources-cdn
-    .\server\sandbox-local.ps1
-
-Apri `http://localhost:8080/traccia-cgm/`, seleziona **Dexcom Clarity** e scegli un utente G7 simulato sul portale Sandbox. La modalità locale ascolta solo sul PC e usa dati simulati. Per l’app mobile e l’ambiente di produzione serve un backend HTTPS.
-
-Per un test con utenti reali, configura il backend su un dominio HTTPS raggiungibile dai dispositivi di prova. Ad esempio, se l’origine effettiva è `https://glucofree.example.com`, il Redirect URI da registrare è `https://glucofree.example.com/api/cgm/dexcom/callback`. Imposta la sola origine in `CGM_PUBLIC_ORIGIN` e inoltra tutti i percorsi `/api/cgm/` al backend. Imposta la stessa origine come `CGM_BACKEND_URL` nella build. Completa il flusso con il Sandbox e seleziona **Apply for Upgrade → Individual** sul profilo Dexcom dell’app. Usa `DEXCOM_ENV=eu` per i dati reali quando Dexcom ha abilitato l’accesso europeo. [Istruzioni di hosting](RELEASE.md#configurazione-sandbox) · [Limited Access Dexcom](https://developer.dexcom.com/docs/dexcom/scopes-access#applying-for-limited-access)
-
 ## Distribuzione
 
 La versione corrente è un APK per la verifica locale. Prima di distribuirla occorre collaudare la lettura su hardware reale, definire l’uso previsto e verificare conformità, privacy, firma e condizioni di distribuzione. Il trasporto AiDEX/LinX è compilato con [FlutterBluePlus 1.36.8](https://pub.dev/packages/flutter_blue_plus/versions/1.36.8/license), sotto BSD-3-Clause.
 
 I dettagli della precedente integrazione Dexcom cloud sono in [RELEASE.md](RELEASE.md). La richiesta per la futura integrazione diretta G7 è in [DIRECT_BLE.md](DIRECT_BLE.md).
-
-## Sito pubblico e backend
-
-[La guida di pubblicazione](PUBLISH_WEB.md) usa lo stesso repository per la vetrina su GitHub Pages e il servizio Dexcom HTTPS. Per aprire la vetrina in locale esegui `node server/hosted.mjs` con Node.js 24.
