@@ -1,6 +1,6 @@
 # GlucoFree
 
-**Diabetes care, tutto in un’unica app.**
+**All-in-One Diabetes care.**
 
 ## La storia
 
